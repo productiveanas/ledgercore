@@ -1,0 +1,9 @@
+﻿target/
+*.exe
+*.class
+*.pdb
+__pycache__/
+*.pyc
+.venv/
+.env
+.DS_Store
