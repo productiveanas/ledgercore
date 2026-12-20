@@ -130,9 +130,98 @@ docker compose up --build
 | --- | --- | --- |
 | `DB_URL` | JDBC connection URL | In-memory H2 (PostgreSQL mode) |
 | `DB_USER` / `DB_PASSWORD` | Database credentials | `sa` / empty |
+| `DB_POOL_SIZE` | HikariCP max pool size | `24` |
 | `LEDGER_WRITER_KEY` | API key for `ROLE_WRITER` | Dev placeholder — **override in prod** |
 | `LEDGER_AUDITOR_KEY` | API key for `ROLE_AUDITOR` | Dev placeholder — **override in prod** |
 | `LEDGER_BIC` | Institution BIC used in `pacs.008` XML | `LDGRUS33XXX` |
+| `LEDGER_INSTITUTION_NAME` | Institution display name | `LedgerCore Settlement Network` |
+| `PORT` | HTTP server port | `8080` |
+
+---
+
+## How to Use LedgerCore (By Role)
+
+### 1. Finance Operations & Compliance Auditors (`ROLE_AUDITOR`)
+Auditors receive a **read-only API key** (`LEDGER_AUDITOR_KEY`) that can verify every number without any ability to create accounts or move money:
+1. **Verify the Global Ledger Proof:** Call `GET /api/v1/audit/invariant` with your auditor key and confirm three checks:
+   - `balanced: true`
+   - `globalDebitsMinor == globalCreditsMinor` (zero unbalanced entries)
+   - `totalCustomerBalancesMinor == totalIssuedMinor` (zero value created or lost)
+2. **Inspect Any Journal Entry:** Call `GET /api/v1/entries/<ENTRY_ID>` to view both immutable lines (`DEBIT` source, `CREDIT` destination) in whole minor units (cents/kobo/pence).
+3. **Download a Bank Clearing Slip (ISO 20022 XML):** Call `GET /api/v1/entries/<ENTRY_ID>/pacs008` to save a valid, XML-escaped `pacs.008.001.08` message ready for clearing ingestion.
+4. **Confirm Read-Only Isolation:** Attempting `POST /api/v1/transfers` with the auditor key immediately returns **`403 Forbidden`**.
+
+```bash
+AUDITOR_KEY="lc-auditor-dev-key-change-in-prod"
+curl -s http://127.0.0.1:8080/api/v1/audit/invariant -H "X-API-Key: $AUDITOR_KEY"
+curl -s http://127.0.0.1:8080/api/v1/entries/<ENTRY_ID>/pacs008 -H "X-API-Key: $AUDITOR_KEY" -o transfer_pacs008.xml
+```
+
+### 2. Developers / Integrators (`ROLE_WRITER`)
+Start LedgerCore with `mvn spring-boot:run`, then run this complete copy-paste flow using the dev writer key (override via `LEDGER_WRITER_KEY` in production):
+
+```bash
+WRITER_KEY="lc-writer-dev-key-change-in-prod"
+
+# 1. Create two USD accounts (amounts are whole minor units: 50000 = $500.00)
+curl -i -X POST http://127.0.0.1:8080/api/v1/accounts \
+  -H "X-API-Key: $WRITER_KEY" -H "Content-Type: application/json" \
+  -d '{"id":"ACC-001","ownerName":"Alice Treasury","currency":"USD","initialBalanceMinor":50000}'
+
+curl -i -X POST http://127.0.0.1:8080/api/v1/accounts \
+  -H "X-API-Key: $WRITER_KEY" -H "Content-Type: application/json" \
+  -d '{"id":"ACC-002","ownerName":"Bob Settlements","currency":"USD","initialBalanceMinor":10000}'
+
+# 2. Execute an idempotent transfer ($125.00) -> 201 Created, replayed: false
+curl -i -X POST http://127.0.0.1:8080/api/v1/transfers \
+  -H "X-API-Key: $WRITER_KEY" -H "Content-Type: application/json" \
+  -d '{
+    "idempotencyKey": "pay-2026-0001",
+    "sourceAccountId": "ACC-001",
+    "destinationAccountId": "ACC-002",
+    "amountMinor": 12500,
+    "currency": "USD",
+    "reference": "Invoice #1042"
+  }'
+
+# 3. Safe retry with SAME idempotencyKey & SAME payload -> 200 OK, replayed: true (no double charge!)
+curl -i -X POST http://127.0.0.1:8080/api/v1/transfers \
+  -H "X-API-Key: $WRITER_KEY" -H "Content-Type: application/json" \
+  -d '{
+    "idempotencyKey": "pay-2026-0001",
+    "sourceAccountId": "ACC-001",
+    "destinationAccountId": "ACC-002",
+    "amountMinor": 12500,
+    "currency": "USD",
+    "reference": "Invoice #1042"
+  }'
+
+# 4. Tampered retry with SAME idempotencyKey & DIFFERENT amount -> 409 Conflict
+curl -i -X POST http://127.0.0.1:8080/api/v1/transfers \
+  -H "X-API-Key: $WRITER_KEY" -H "Content-Type: application/json" \
+  -d '{
+    "idempotencyKey": "pay-2026-0001",
+    "sourceAccountId": "ACC-001",
+    "destinationAccountId": "ACC-002",
+    "amountMinor": 99999,
+    "currency": "USD"
+  }'
+```
+
+**Expected safety status codes:** `401` missing/invalid key · `403` wrong role · `400` same account or currency mismatch · `422` insufficient funds · `409` idempotency payload mismatch.
+
+### 3. DevOps / Platform / Self-Hosters
+- **Full Stack (PostgreSQL 16 + Redis 7 + LedgerCore):** Set strong `POSTGRES_PASSWORD`, `LEDGER_WRITER_KEY`, and `LEDGER_AUDITOR_KEY`, then run `docker compose up --build`. Flyway automatically applies `V1__init_ledger.sql` on startup with `hibernate.ddl-auto: validate`.
+- **Health & Metrics:**
+  - `GET /actuator/health` (public) — readiness/liveness probe
+  - `GET /actuator/info` and `GET /actuator/metrics` (require `ROLE_WRITER` or `ROLE_AUDITOR` key)
+- **Production Hardening:** Front the service with mTLS or OAuth 2.0 JWT at your API gateway and rotate API keys through a secrets manager.
+
+### 4. Reviewers / Hiring Managers (60-Second Check)
+```bash
+mvn test
+```
+Runs RBAC & validation tests, strict DOCTYPE-disabled DOM parsing of escaped ISO 20022 `pacs.008.001.08` XML, a **50× Virtual-Thread idempotency replay storm**, and the **1,000 Virtual-Thread chaos concurrency benchmark** (`LEDGERCORE_CHAOS_BENCHMARK`). Expected: `Tests run: 3, Failures: 0, Errors: 0`, `errors=0`, `balanced=true`.
 
 ---
 
