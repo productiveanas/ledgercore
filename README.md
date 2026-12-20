@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/cover.png" alt="LedgerCore — Zero-error banking transfers and ISO 20022 settlement" width="100%" />
+</p>
+
 # LedgerCore
 
 **A double-entry financial settlement engine built with Java 21 Virtual Threads and Spring Boot 3.4.5 that moves money accurately under heavy concurrency—with zero deadlocks, zero duplicate charges, and bank-standard ISO 20022 reporting.**
