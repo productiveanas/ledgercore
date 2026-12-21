@@ -4,7 +4,7 @@
 
 # LedgerCore
 
-**A double-entry financial settlement engine built with Java 21 Virtual Threads and Spring Boot 3.4.5 that moves money accurately under heavy concurrency—with zero deadlocks, zero duplicate charges, and bank-standard ISO 20022 reporting.**
+**Move money between accounts with zero double-charges, zero rounding errors, and a permanent audit trail. Built for banks and fintechs.**
 
 ---
 
