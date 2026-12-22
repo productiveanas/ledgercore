@@ -4,6 +4,9 @@
 
 # LedgerCore
 
+[![CI](https://github.com/productiveanas/ledgercore/actions/workflows/ci.yml/badge.svg)](https://github.com/productiveanas/ledgercore/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-2563EB.svg)](LICENSE)
+
 **Move money between accounts with zero double-charges, zero rounding errors, and a permanent audit trail. Built for banks and fintechs.**
 
 ---
